@@ -1,0 +1,41 @@
+{
+  "name": "ctb-code",
+  "version": "0.1.0",
+  "description": "A terminal coding agent built on the Claude API",
+  "type": "module",
+  "bin": {
+    "ctb": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/index.js",
+    "dev": "node --experimental-strip-types src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "npm run build && node test/tools.test.mjs && node test/agent.test.mjs && node test/system.test.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.120.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "keywords": [
+    "claude",
+    "ai",
+    "agent",
+    "cli",
+    "coding-assistant",
+    "anthropic"
+  ],
+  "license": "MIT"
+}
