@@ -191,6 +191,12 @@ says so once, and retries.
 servers vary. Beyond the basic chat-completions call it handles the things that
 actually break in practice:
 
+- **tool calls the model wrote as prose instead of structuring.** Small models do
+  this constantly — the server reports `finish_reason: "stop"` with
+  `tool_calls: null` and the call sits in the text. Objects naming a declared
+  tool are recovered and run; text that merely looks like one is held back from
+  the terminal until it's clear, then released as prose. Malformed JSON is
+  refused rather than guessed at, with a notice saying so
 - reasoning arriving either as `reasoning_content` or inline in `<think>` tags,
   including tags split across chunk boundaries — kept out of the answer text and
   never replayed into the next request
@@ -210,15 +216,20 @@ Sessions are stored as JSON under `~/.ctb-code/sessions/`.
 npm test
 ```
 
-141 checks across four suites, none of which need an API key or a network.
+154 checks across four suites, none of which need an API key or a network.
 
 - `tools.test.mjs` drives every tool against a real temp workspace
 - `agent.test.mjs` and `system.test.mjs` run the real CLI binary against a mock
   Anthropic server replaying scripted SSE, covering the tool round-trip,
   permission denial, parallel calls, beta degradation, and session persistence
 - `openai.test.mjs` does the same against a mock OpenAI-compatible server, plus
-  the local-model quirks listed above and the unit-level argument parsing and
-  message conversion
+  the local-model quirks listed above and the unit-level argument parsing,
+  tool-call recovery, and message conversion
+
+Beyond the mocks, the local path has been run for real: Ollama 0.32.15 serving
+`qwen2.5-coder:7b` on an M5 Mac, where the agent read a file and made a correct
+single-line edit. See [docs/local-llm-macos.md](docs/local-llm-macos.md) for that
+configuration and what a 7B model does badly.
 
 ## Limitations
 
@@ -228,8 +239,9 @@ npm test
   very large ones
 - Cost figures are estimates from public list prices, and only for Claude
 - The OpenAI-compatible backend sends no images and does no prompt caching
-- Small local models are the weak link, not the harness: below roughly 7B,
-  expect wrong tool choices and invented paths
+- Small local models are the weak link, not the harness: at 7B and below, expect
+  wrong tool choices, invented paths, and occasional broken edits. Keep the
+  approval prompts on — that is what catches them
 
 ## License
 

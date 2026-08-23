@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { startOpenAIMock, textTurn, toolTurn } from "./openai-mock.mjs";
-import { parseToolArguments, toOpenAIMessages } from "../dist/providers/openai.js";
+import { parseToolArguments, recoverTextToolCalls, toOpenAIMessages } from "../dist/providers/openai.js";
 import { resolveProviderConfig } from "../dist/providers/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -61,6 +61,48 @@ console.log("\n[U] argument parsing and message conversion");
   check("tool result becomes a tool message",
     converted[3].role === "tool" && converted[3].tool_call_id === "c1" && converted[3].content === "FILE BODY",
     JSON.stringify(converted[3]));
+}
+
+console.log("\n[R] recovering tool calls a model wrote as text");
+{
+  const known = new Set(["read", "write", "edit"]);
+  const r = (text) => recoverTextToolCalls(text, known);
+
+  let out = r('{"name": "read", "arguments": {"file_path": "src/stats.js"}}');
+  check("recovers a bare JSON tool call",
+    out.calls.length === 1 && out.calls[0].name === "read" && out.calls[0].input.file_path === "src/stats.js",
+    JSON.stringify(out.calls));
+  check("consumed text is removed", out.remainingText === "", JSON.stringify(out.remainingText));
+
+  out = r('<tool_call>{"name":"read","arguments":{"file_path":"a.ts"}}</tool_call>');
+  check("strips <tool_call> wrappers", out.calls.length === 1 && out.remainingText === "", JSON.stringify(out));
+
+  out = r('Sure, let me look.\n```json\n{"name":"read","arguments":{"file_path":"a.ts"}}\n```');
+  check("handles a fenced call with prose", out.calls.length === 1, JSON.stringify(out.calls));
+  check("keeps the surrounding prose", out.remainingText.includes("let me look"), JSON.stringify(out.remainingText));
+
+  out = r('{"name":"read","arguments":{"file_path":"a.ts"}}{"name":"read","arguments":{"file_path":"b.ts"}}');
+  check("recovers several calls", out.calls.length === 2, String(out.calls.length));
+  check("call ids are unique", out.calls[0].id !== out.calls[1].id, JSON.stringify(out.calls.map(c => c.id)));
+
+  out = r('{"name":"launch_missiles","arguments":{}}');
+  check("ignores objects naming an undeclared tool", out.calls.length === 0, JSON.stringify(out.calls));
+
+  out = r('The config looks like {"name":"read"} in the docs.');
+  check("a call with no arguments still needs a known name",
+    out.calls.length === 1 && Object.keys(out.calls[0].input).length === 0, JSON.stringify(out.calls));
+
+  out = r('{"name":"write","arguments":{"file_path":"a.ts","content":1 + 2 + "x"}}');
+  check("refuses malformed JSON rather than guessing", out.calls.length === 0, JSON.stringify(out.calls));
+  check("malformed text is left intact", out.remainingText.includes("1 + 2"), out.remainingText);
+
+  out = r('Just a normal sentence with no JSON at all.');
+  check("plain prose is untouched",
+    out.calls.length === 0 && out.remainingText === 'Just a normal sentence with no JSON at all.');
+
+  out = r('{"name":"read","arguments":"{\\"file_path\\":\\"a.ts\\"}"}');
+  check("handles arguments sent as a JSON string",
+    out.calls.length === 1 && out.calls[0].input.file_path === "a.ts", JSON.stringify(out.calls));
 }
 
 console.log("\n[V] provider selection");

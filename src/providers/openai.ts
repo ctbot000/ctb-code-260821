@@ -116,7 +116,7 @@ export class OpenAIProvider implements Provider {
     if (includeUsage) body["stream_options"] = { include_usage: true };
 
     const response = await this.post("/chat/completions", body, request.signal);
-    return this.readStream(response, callbacks);
+    return this.readStream(response, callbacks, new Set(request.tools.map((t) => t.name)));
   }
 
   private async post(
@@ -149,6 +149,7 @@ export class OpenAIProvider implements Provider {
   private async readStream(
     response: Response,
     callbacks: StreamCallbacks,
+    knownTools: Set<string>,
   ): Promise<CompletionResult> {
     const reasoning = new ReasoningSplitter(callbacks);
     const toolCalls = new Map<number, StreamingToolCall>();
@@ -205,21 +206,43 @@ export class OpenAIProvider implements Provider {
     }
 
     reasoning.flush();
+
+    let answerText = reasoning.answerText;
+    const calls: ToolUseBlock[] = [...toolCalls.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([index, call]) => toToolUse(call, index));
+
+    // Smaller models routinely print a tool call as text instead of filling in
+    // the tool_calls field - the server then reports finish_reason "stop" with
+    // no calls at all. Recover them rather than treating it as a final answer.
+    if (calls.length === 0 && knownTools.size > 0) {
+      const recovered = recoverTextToolCalls(answerText, knownTools);
+      if (recovered.calls.length > 0) {
+        calls.push(...recovered.calls);
+        answerText = recovered.remainingText;
+      }
+    }
+
+    // Text held back while it looked like a tool call is real prose after all.
+    if (reasoning.heldBack && answerText) callbacks.onText(answerText);
     callbacks.onBlockEnd();
+
+    // Distinguish "the model chose to answer" from "the model tried to call a
+    // tool and produced unparseable JSON". Without this the second case looks
+    // like a weird answer, and the user has no idea a call was even attempted.
+    const notice =
+      reasoning.heldBack && calls.length === 0
+        ? "The model wrote something shaped like a tool call but not valid JSON, so no tool ran. This usually means the model is too small for agentic work."
+        : undefined;
 
     const content: ContentBlock[] = [];
     if (reasoning.thinkingText) {
       content.push({ type: "thinking", text: reasoning.thinkingText });
     }
-    if (reasoning.answerText) {
-      content.push({ type: "text", text: reasoning.answerText });
-    }
+    if (answerText) content.push({ type: "text", text: answerText });
+    content.push(...calls);
 
-    for (const [index, call] of [...toolCalls.entries()].sort((a, b) => a[0] - b[0])) {
-      content.push(toToolUse(call, index));
-    }
-
-    const hasToolUse = content.some((block) => block.type === "tool_use");
+    const hasToolUse = calls.length > 0;
 
     return {
       content,
@@ -230,6 +253,7 @@ export class OpenAIProvider implements Provider {
         cacheWriteTokens: 0,
         cacheReadTokens: 0,
       },
+      ...(notice ? { notice } : {}),
     };
   }
 
@@ -344,6 +368,8 @@ const THINK_CLOSE = "</think>";
 class ReasoningSplitter {
   answerText = "";
   thinkingText = "";
+  /** True when answer text was withheld because it looks like a tool call. */
+  heldBack = false;
   private buffer = "";
   private inThink = false;
 
@@ -389,10 +415,22 @@ class ReasoningSplitter {
     if (this.inThink) {
       this.thinkingText += text;
       this.callbacks.onThinking(text);
-    } else {
-      this.answerText += text;
-      this.callbacks.onText(text);
+      return;
     }
+
+    this.answerText += text;
+
+    // A turn whose answer opens with `{` or `<tool_call>` is almost always a
+    // tool call the model failed to structure. Withhold it until the stream
+    // ends rather than flashing raw JSON at the user; readStream releases it
+    // if recovery does not claim it.
+    if (!this.heldBack && this.answerText.trimStart().length > 0) {
+      const head = this.answerText.trimStart();
+      if (head.startsWith("{") || head.startsWith("<tool_call>")) {
+        this.heldBack = true;
+      }
+    }
+    if (!this.heldBack) this.callbacks.onText(text);
   }
 
   flush(): void {
@@ -451,6 +489,103 @@ export function parseToolArguments(raw: string): Record<string, unknown> {
     }
   }
   return {};
+}
+
+/** Every balanced `{...}` span in `text`, as [start, end) index pairs. */
+function findJsonObjectSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start !== -1) {
+        spans.push([start, i + 1]);
+        start = -1;
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * Pull tool calls out of text the model wrote instead of structuring.
+ *
+ * Only objects naming a tool the request actually declared are accepted, so
+ * ordinary prose containing JSON is not mistaken for a call.
+ */
+export function recoverTextToolCalls(
+  text: string,
+  knownTools: Set<string>,
+): { calls: ToolUseBlock[]; remainingText: string } {
+  if (!text.includes("{")) return { calls: [], remainingText: text };
+
+  const calls: ToolUseBlock[] = [];
+  const consumed: Array<[number, number]> = [];
+
+  findJsonObjectSpans(text).forEach(([from, to]) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text.slice(from, to));
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== "object") return;
+
+    const record = parsed as Record<string, unknown>;
+    const name = record["name"] ?? record["tool"] ?? record["function"];
+    if (typeof name !== "string" || !knownTools.has(name)) return;
+
+    const rawArgs = record["arguments"] ?? record["parameters"] ?? record["input"] ?? {};
+    const input =
+      typeof rawArgs === "string"
+        ? parseToolArguments(rawArgs)
+        : rawArgs && typeof rawArgs === "object"
+          ? (rawArgs as Record<string, unknown>)
+          : {};
+
+    calls.push({ type: "tool_use", id: `recovered_${calls.length}`, name, input });
+    consumed.push([from, to]);
+  });
+
+  if (calls.length === 0) return { calls: [], remainingText: text };
+
+  let remaining = "";
+  let cursor = 0;
+  for (const [from, to] of consumed) {
+    remaining += text.slice(cursor, from);
+    cursor = to;
+  }
+  remaining += text.slice(cursor);
+
+  // Drop the wrapper tags and fences that framed the calls we just extracted.
+  remaining = remaining
+    .replace(/<\/?tool_call>/g, "")
+    .replace(/```(?:json)?/g, "")
+    .trim();
+
+  return { calls, remainingText: remaining };
 }
 
 function toToolUse(call: StreamingToolCall, index: number): ToolUseBlock {

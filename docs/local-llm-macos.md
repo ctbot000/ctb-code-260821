@@ -49,12 +49,42 @@ Smaller than 7B will mostly disappoint: weak models call the wrong tool, invent
 file paths, and loop. Prefer a smaller quantization of a bigger model over a
 bigger quantization of a tiny one.
 
+### What "supports tools" actually buys you
+
+The **tools** badge means the model was trained for tool use — not that it will
+reliably produce a well-formed call. Verified here on Ollama 0.32.15:
+`qwen2.5-coder:7b` carries the badge, yet frequently returns the call as plain
+text with `tool_calls: null`:
+
+```json
+{"name": "read", "arguments": {"file_path": "src/stats.js"}}
+```
+
+ctb-code recovers those, so the tool still runs. But the same weakness shows up
+in ways nothing can recover — arguments that aren't valid JSON, an edit with a
+stray brace in it. Treat 7B as the floor for toy work and step up for anything
+real.
+
+> **Keep the approval prompts on with a small model.** They are not ceremony
+> here; they are the thing that catches a bad edit before it lands. Do not reach
+> for `--accept-edits` or `--dangerously-skip-permissions` until you trust the
+> model in front of you. In testing, a 7B model proposed
+> `.sort((a, b) => a - b);}` — an extra brace that broke the file. The diff in
+> the prompt showed it plainly; auto-accept applied it silently.
+
 ## 3. Give it a context window worth using
 
-**This is the setting people miss.** Ollama's default context is a few thousand
-tokens. An agent blows through that on its first file read, and the server
+**This is the setting people miss.** Ollama picks a default context from
+available VRAM (4k, 32k, or 256k), so on a modest Mac you can land on 4k without
+being told. An agent blows through that on its first file read, and the server
 silently truncates the middle of the conversation — the model starts forgetting
 its own tool results and repeating itself.
+
+Check what you actually got, rather than assuming:
+
+```bash
+ollama ps      # the context column shows the loaded model's window
+```
 
 ```bash
 OLLAMA_CONTEXT_LENGTH=32768 ollama serve
@@ -229,7 +259,23 @@ ctb --base-url your-host:8000 --model <served-model-name>
 | 404, and the agent suggests `/v1` | Base URL missing the `/v1` suffix and the server doesn't redirect. |
 | `--api-key` mentioned in an error | Server wants a bearer token. Pass `--api-key`. |
 | Model replies in prose but never calls a tool | Model has no tool support, or llama.cpp was started without `--jinja`. Pick a model with the **tools** badge. |
+| "wrote something shaped like a tool call but not valid JSON" | The model tried to call a tool and mangled the arguments. Almost always means the model is too small. |
 | Agent forgets what it just read | Context too small. Raise `OLLAMA_CONTEXT_LENGTH` *and* `--context-window`. |
 | Wrong arguments, invented file paths | The model is too small for agentic work. Move up a size. |
 | First reply takes ages, later ones are fast | Model loading into RAM. Keep it warm with `OLLAMA_KEEP_ALIVE=30m`. |
 | Everything stalls after a while | The Mac went to sleep. See the sleep note above. |
+
+---
+
+## Verified configuration
+
+The setup in this guide was run end to end on:
+
+- Apple M5, 16 GB, macOS 15
+- Ollama 0.32.15 via Homebrew, `OLLAMA_CONTEXT_LENGTH=32768`
+- `qwen2.5-coder:7b` (Q4_K_M, 4.7 GB)
+- `ctb --base-url 127.0.0.1:11434 --model qwen2.5-coder:7b --context-window 32768`
+
+It read a file, made a correct single-line edit, and the result was valid,
+behaviourally correct JavaScript — with the tool-call recovery described above
+doing the work, because this model does not emit structured calls.
