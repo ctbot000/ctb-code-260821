@@ -1,4 +1,4 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import type { ToolSpec } from "../providers/types.js";
 import { bashTool } from "./bash.js";
 import { editTool } from "./edit.js";
 import { globTool } from "./glob.js";
@@ -31,12 +31,12 @@ export function getTool(name: string): Tool | undefined {
   return BY_NAME.get(name);
 }
 
-/** Tool definitions in the shape the API expects. */
-export function toolDefinitions(): Anthropic.Beta.BetaTool[] {
+/** Tool definitions in the provider-neutral shape. */
+export function toolSpecs(): ToolSpec[] {
   return TOOLS.map((tool) => ({
     name: tool.name,
     description: tool.description,
-    input_schema: tool.inputSchema,
+    inputSchema: tool.inputSchema,
   }));
 }
 

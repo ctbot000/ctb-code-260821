@@ -101,7 +101,7 @@ console.log("\n[H] session persistence and --continue");
   check("stores the workspace root", saved.workspaceRoot === root, saved.workspaceRoot);
   check("stores both turns", saved.messages.length === 2, String(saved.messages.length));
   check("stores usage", saved.usage.outputTokens > 0, JSON.stringify(saved.usage));
-  check("stores model and effort", saved.model === "claude-opus-5" && saved.effort === "xhigh", `${saved.model}/${saved.effort}`);
+  check("stores provider and effort", saved.provider.kind === "anthropic" && saved.provider.modelId === "claude-opus-5" && saved.effort === "xhigh", JSON.stringify(saved.provider));
 
   await cli(mock.url, root, ["-c", "-p", "and pears"], { HOME: home });
   const after = JSON.parse(await fs.readFile(path.join(sessionsDir, files[0]), "utf8"));
@@ -124,7 +124,8 @@ console.log("\n[I] CLI flags reach the request");
   check("max_tokens matches the model", mock.requests[0].body.max_tokens === 32000, String(mock.requests[0].body.max_tokens));
 
   const bad = await cli(mock.url, root, ["-m", "gpt-9", "-p", "hi"]);
-  check("rejects an unknown model", /Unknown model/.test(bad.stdout + bad.stderr), bad.stdout + bad.stderr);
+  check("rejects an unknown model", /Unknown Claude model/.test(bad.stdout + bad.stderr), bad.stdout + bad.stderr);
+  check("points at --base-url for self-hosted", /--base-url/.test(bad.stdout + bad.stderr), bad.stdout + bad.stderr);
   await mock.close(); await fs.rm(root, { recursive: true, force: true });
 }
 

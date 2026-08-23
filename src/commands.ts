@@ -1,6 +1,7 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import { MODELS, PRODUCT, VERSION, resolveModel, type EffortLevel } from "./config.js";
+import { MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
 import type { PermissionEngine, PermissionMode } from "./permissions.js";
+import { createProvider, listRemoteModels } from "./providers/index.js";
+import { textOf } from "./providers/types.js";
 import type { Session } from "./session.js";
 import { TOOLS } from "./tools/index.js";
 import { c, style } from "./ui/theme.js";
@@ -11,7 +12,6 @@ export interface CommandContext {
   session: Session;
   ui: Terminal;
   permissions: PermissionEngine;
-  client: Anthropic;
 }
 
 export type CommandResult =
@@ -75,20 +75,60 @@ const COMMANDS: Command[] = [
     args: "[name]",
     summary: "Show or switch the model",
     async run(args, { session, ui }) {
+      const config = session.savedProviderConfig;
       const wanted = args.trim();
+
       if (!wanted) {
-        ui.line(`Model: ${style.bold(session.model.label)} ${c.muted(`(${session.model.id})`)}`);
-        ui.info(`Available: ${Object.keys(MODELS).join(", ")}`);
+        ui.line(`Model: ${style.bold(session.provider.label)} ${c.muted(`(${session.provider.modelId})`)}`);
+        if (config?.kind === "openai") {
+          const available = await listRemoteModels(config);
+          ui.info(
+            available.length
+              ? `Available on ${config.baseUrl}: ${available.join(", ")}`
+              : `Server at ${config.baseUrl} did not list any models.`,
+          );
+        } else {
+          ui.info(`Available: ${Object.keys(MODELS).join(", ")}`);
+        }
         return { kind: "handled" };
       }
-      const model = resolveModel(wanted);
-      if (!model) {
-        ui.error(`Unknown model "${wanted}". Try: ${Object.keys(MODELS).join(", ")}`);
+
+      if (!config) {
+        ui.error("No provider configuration to change.");
         return { kind: "handled" };
       }
-      session.setModel(model.id);
-      ui.success(`Model set to ${model.label}.`);
-      ui.info("Switching models invalidates the prompt cache; the next turn costs more.");
+
+      try {
+        const next = { ...config, modelId: wanted };
+        session.setProvider(createProvider(next), next);
+      } catch (error) {
+        ui.error(error instanceof Error ? error.message : String(error));
+        return { kind: "handled" };
+      }
+
+      ui.success(`Model set to ${session.provider.label}.`);
+      ui.info("Switching models invalidates any prompt cache; the next turn costs more.");
+      return { kind: "handled" };
+    },
+  },
+  {
+    name: "provider",
+    summary: "Show which backend this session talks to",
+    async run(_args, { session, ui }) {
+      const config = session.savedProviderConfig;
+      ui.blank();
+      ui.line(`  backend   ${style.bold(session.provider.kind)}`);
+      ui.line(`  model     ${session.provider.modelId}`);
+      if (config?.baseUrl) ui.line(`  endpoint  ${config.baseUrl}`);
+      ui.line(`  context   ${session.provider.contextWindow.toLocaleString()} tokens`);
+      ui.line(
+        `  pricing   ${
+          session.provider.pricing
+            ? `$${session.provider.pricing.input}/$${session.provider.pricing.output} per Mtok`
+            : "local (no per-token cost)"
+        }`,
+      );
+      ui.blank();
       return { kind: "handled" };
     },
   },
@@ -123,13 +163,20 @@ const COMMANDS: Command[] = [
       ui.line(`  output         ${formatTokens(u.outputTokens).padStart(8)}`);
       ui.line(`  cache write    ${formatTokens(u.cacheWriteTokens).padStart(8)}`);
       ui.line(`  cache read     ${formatTokens(u.cacheReadTokens).padStart(8)}`);
-      ui.line(`  ${style.bold("estimated cost")} ${style.bold(("$" + session.totalCost().toFixed(4)).padStart(8))}`);
+      const cost = session.totalCost();
+      ui.line(
+        `  ${style.bold("estimated cost")} ${style.bold(
+          (cost === null ? "local" : "$" + cost.toFixed(4)).padStart(8),
+        )}`,
+      );
       ui.line(
         `  context        ${formatTokens(session.lastInputTokens).padStart(8)} of ${formatTokens(
-          session.model.contextWindow,
+          session.provider.contextWindow,
         )} (${Math.round(pressure * 100)}%)`,
       );
-      ui.info("  Estimates use public list prices and may not match your bill.");
+      if (cost !== null) {
+        ui.info("  Estimates use public list prices and may not match your bill.");
+      }
       ui.blank();
       return { kind: "handled" };
     },
@@ -237,7 +284,7 @@ Keep it short and specific. Do not pad it with generic advice, and do not restat
     summary: "Show version information",
     async run(_args, { ui, session }) {
       ui.line(`${PRODUCT} ${VERSION}  ${c.muted(`node ${process.version}`)}`);
-      ui.line(c.muted(`model ${session.model.id}, effort ${session.effort}`));
+      ui.line(c.muted(`${session.provider.kind}: ${session.provider.modelId}, effort ${session.effort}`));
       return { kind: "handled" };
     },
   },
@@ -275,27 +322,32 @@ export async function runCommand(
 }
 
 /**
- * Client-side compaction: ask the model for a structured handoff summary and
- * restart the history from it. Server-side compaction handles the common case
- * automatically; this is the manual escape hatch, and it also works when the
- * compaction beta is unavailable.
+ * Client-side compaction: ask the model for a handoff summary and restart the
+ * history from it. Works on every backend, unlike the server-side compaction
+ * the Claude provider enables automatically.
  */
-async function compact(focus: string, { session, ui, client }: CommandContext): Promise<void> {
+async function compact(focus: string, { session, ui }: CommandContext): Promise<void> {
   if (session.messages.length === 0) {
     ui.info("Nothing to compact.");
     return;
   }
 
+  const controller = new AbortController();
   ui.startSpinner("compacting conversation");
+
   try {
-    const response = await client.beta.messages.create({
-      model: session.model.id,
-      max_tokens: 8000,
-      messages: [
-        ...session.messages,
-        {
-          role: "user",
-          content: `Summarize this session so it can continue in a fresh context window.
+    const result = await session.provider.complete(
+      {
+        system:
+          "You summarize an in-progress coding session so another agent can pick it up cold.",
+        messages: [
+          ...session.messages,
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Summarize this session so it can continue in a fresh context window.
 
 Write it for the agent that picks this up, not for a human reader. Cover, in this order:
 1. What the user asked for, including any constraints or preferences they stated
@@ -304,44 +356,45 @@ Write it for the agent that picks this up, not for a human reader. Cover, in thi
 4. Anything learned that is not obvious from the code - failed approaches, project conventions, commands that work
 
 Be specific: name files and symbols. Do not include the full text of files.${
-            focus ? `\n\nThe user asked you to focus the summary on: ${focus}` : ""
-          }`,
-        },
-      ],
-    });
+                  focus ? `\n\nFocus the summary on: ${focus}` : ""
+                }`,
+              },
+            ],
+          },
+        ],
+        tools: [],
+        maxTokens: Math.min(8000, session.provider.maxOutputTokens),
+        effort: session.effort,
+        signal: controller.signal,
+      },
+      { onText: () => {}, onThinking: () => {}, onBlockEnd: () => {} },
+    );
 
-    const summary = response.content
-      .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
-      .map((block) => block.text)
-      .join("\n")
-      .trim();
+    const summary = textOf(result.content).trim();
+    ui.stopSpinner();
 
     if (!summary) {
-      ui.stopSpinner();
       ui.error("Compaction produced no summary; keeping the full history.");
       return;
     }
 
-    session.recordUsage({
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
-      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-    });
-
+    session.recordUsage(result.usage);
     const before = session.messages.length;
     session.messages = [
       {
         role: "user",
-        content: `[Summary of the earlier part of this session]\n\n${summary}\n\n[End of summary. Continue from here.]`,
+        content: [
+          {
+            type: "text",
+            text: `[Summary of the earlier part of this session]\n\n${summary}\n\n[End of summary. Continue from here.]`,
+          },
+        ],
       },
     ];
 
-    ui.stopSpinner();
     ui.success(`Compacted ${before} messages into a summary.`);
   } catch (error) {
     ui.stopSpinner();
-    const { describeApiError } = await import("./agent.js");
-    ui.error(`Compaction failed: ${describeApiError(error)}`);
+    ui.error(`Compaction failed: ${session.provider.describeError(error)}`);
   }
 }

@@ -1,49 +1,53 @@
-import type Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
-  MODELS,
   SESSIONS_DIR,
   addUsage,
   emptyUsage,
   estimateCost,
   type EffortLevel,
-  type ModelInfo,
   type Usage,
 } from "./config.js";
+import type { ProviderConfig } from "./providers/index.js";
+import type { Message, Provider, TokenUsage } from "./providers/types.js";
+import { textOf } from "./providers/types.js";
 import { TodoStore, type Todo } from "./tools/todo.js";
 
+/** Bumped when the on-disk shape changes; older files are simply not loaded. */
+const FORMAT_VERSION = 2;
+
 interface PersistedSession {
-  version: 1;
+  version: number;
   id: string;
   createdAt: string;
   updatedAt: string;
   workspaceRoot: string;
-  model: string;
+  provider: ProviderConfig;
   effort: EffortLevel;
   usage: Usage;
   todos: Todo[];
-  messages: Anthropic.Beta.BetaMessageParam[];
+  messages: Message[];
 }
 
 /**
- * Everything that makes up one conversation: the message history the API is
- * replayed with, the running cost, and the settings the user can change with
- * slash commands mid-session.
+ * One conversation: the history replayed to the provider, the running cost, and
+ * the settings a user can change mid-session with slash commands.
  */
 export class Session {
   readonly id: string;
   readonly createdAt: Date;
   readonly workspaceRoot: string;
 
-  messages: Anthropic.Beta.BetaMessageParam[] = [];
+  messages: Message[] = [];
   usage: Usage = emptyUsage();
   todos = new TodoStore();
 
-  private modelId: string = DEFAULT_MODEL;
+  /** Provider config as loaded from disk, before CLI overrides are applied. */
+  savedProviderConfig: ProviderConfig | null = null;
+
+  private activeProvider: Provider | null = null;
   private effortLevel: EffortLevel = DEFAULT_EFFORT;
 
   /** Input tokens reported by the most recent response, for the context gauge. */
@@ -55,12 +59,16 @@ export class Session {
     this.createdAt = createdAt;
   }
 
-  get model(): ModelInfo {
-    return MODELS[this.modelId] ?? MODELS[DEFAULT_MODEL]!;
+  get provider(): Provider {
+    if (!this.activeProvider) {
+      throw new Error("Session has no provider; call setProvider() first.");
+    }
+    return this.activeProvider;
   }
 
-  setModel(id: string): void {
-    this.modelId = id;
+  setProvider(provider: Provider, config: ProviderConfig): void {
+    this.activeProvider = provider;
+    this.savedProviderConfig = config;
   }
 
   get effort(): EffortLevel {
@@ -71,17 +79,18 @@ export class Session {
     this.effortLevel = level;
   }
 
-  recordUsage(delta: Partial<Usage>): void {
+  recordUsage(delta: Partial<TokenUsage>): void {
     addUsage(this.usage, delta);
   }
 
-  totalCost(): number {
-    return estimateCost(this.usage, this.model);
+  /** Null when the active model has no per-token price. */
+  totalCost(): number | null {
+    return estimateCost(this.usage, this.provider.pricing);
   }
 
   /** Fraction of the context window the last request consumed. */
   contextPressure(): number {
-    return this.lastInputTokens / this.model.contextWindow;
+    return this.lastInputTokens / this.provider.contextWindow;
   }
 
   clear(): void {
@@ -95,18 +104,21 @@ export class Session {
   }
 
   async save(): Promise<void> {
+    if (!this.savedProviderConfig) return;
+
     const payload: PersistedSession = {
-      version: 1,
+      version: FORMAT_VERSION,
       id: this.id,
       createdAt: this.createdAt.toISOString(),
       updatedAt: new Date().toISOString(),
       workspaceRoot: this.workspaceRoot,
-      model: this.modelId,
+      provider: this.savedProviderConfig,
       effort: this.effortLevel,
       usage: this.usage,
       todos: this.todos.get(),
       messages: this.messages,
     };
+
     await fs.mkdir(SESSIONS_DIR, { recursive: true });
     // Write-then-rename so an interrupted save cannot corrupt the transcript.
     const tmp = `${this.file()}.tmp`;
@@ -118,10 +130,12 @@ export class Session {
     try {
       const raw = await fs.readFile(path.join(SESSIONS_DIR, `${id}.json`), "utf8");
       const data = JSON.parse(raw) as PersistedSession;
+      if (data.version !== FORMAT_VERSION) return null;
+
       const session = new Session(data.workspaceRoot, data.id, new Date(data.createdAt));
       session.messages = data.messages ?? [];
       session.usage = { ...emptyUsage(), ...data.usage };
-      session.setModel(data.model ?? DEFAULT_MODEL);
+      session.savedProviderConfig = data.provider ?? null;
       session.setEffort(data.effort ?? DEFAULT_EFFORT);
       session.todos.set(data.todos ?? []);
       return session;
@@ -138,7 +152,14 @@ export class Session {
   }
 
   static async list(): Promise<
-    Array<{ id: string; updatedAt: Date; workspaceRoot: string; turns: number; preview: string }>
+    Array<{
+      id: string;
+      updatedAt: Date;
+      workspaceRoot: string;
+      model: string;
+      turns: number;
+      preview: string;
+    }>
   > {
     let files: string[];
     try {
@@ -149,25 +170,24 @@ export class Session {
 
     const entries = await Promise.all(
       files
-        .filter((f) => f.endsWith(".json"))
-        .map(async (f) => {
+        .filter((name) => name.endsWith(".json"))
+        .map(async (name) => {
           try {
             const data = JSON.parse(
-              await fs.readFile(path.join(SESSIONS_DIR, f), "utf8"),
+              await fs.readFile(path.join(SESSIONS_DIR, name), "utf8"),
             ) as PersistedSession;
-            const firstUser = data.messages?.find((m) => m.role === "user");
-            const preview =
-              typeof firstUser?.content === "string"
-                ? firstUser.content
-                : (firstUser?.content as Anthropic.Beta.BetaContentBlockParam[] | undefined)?.find(
-                    (b): b is Anthropic.Beta.BetaTextBlockParam => b.type === "text",
-                  )?.text ?? "";
+            if (data.version !== FORMAT_VERSION) return null;
+
+            const firstUser = data.messages?.find((message) => message.role === "user");
             return {
               id: data.id,
               updatedAt: new Date(data.updatedAt),
               workspaceRoot: data.workspaceRoot,
+              model: data.provider?.modelId ?? "unknown",
               turns: data.messages?.length ?? 0,
-              preview: preview.replace(/\s+/g, " ").slice(0, 70),
+              preview: textOf(firstUser?.content ?? [])
+                .replace(/\s+/g, " ")
+                .slice(0, 60),
             };
           } catch {
             return null;
@@ -176,7 +196,7 @@ export class Session {
     );
 
     return entries
-      .filter((e): e is NonNullable<typeof e> => e !== null)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   }
 }

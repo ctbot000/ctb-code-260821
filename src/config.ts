@@ -57,6 +57,16 @@ export const MODELS: Record<string, ModelInfo> = {
 export const DEFAULT_MODEL = "claude-opus-5";
 export const DEFAULT_EFFORT: EffortLevel = "xhigh";
 
+/**
+ * Defaults for a self-hosted model, where nothing advertises its own limits.
+ * Both are overridable; the context window matters because it drives the
+ * pressure gauge and the auto-compaction threshold.
+ */
+export const LOCAL_DEFAULTS = {
+  contextWindow: 32_768,
+  maxOutputTokens: 8_192,
+} as const;
+
 /** Friendly aliases accepted by `--model` and `/model`. */
 export const MODEL_ALIASES: Record<string, string> = {
   opus: "claude-opus-5",
@@ -90,13 +100,18 @@ export function addUsage(target: Usage, delta: Partial<Usage>): void {
   target.cacheReadTokens += delta.cacheReadTokens ?? 0;
 }
 
-export function estimateCost(usage: Usage, model: ModelInfo): number {
+/** Returns null when the model has no per-token price, e.g. a local one. */
+export function estimateCost(
+  usage: Usage,
+  pricing: { input: number; output: number } | null,
+): number | null {
+  if (!pricing) return null;
   const perToken = (pricePerMillion: number) => pricePerMillion / 1_000_000;
   return (
-    usage.inputTokens * perToken(model.inputPrice) +
-    usage.cacheWriteTokens * perToken(model.inputPrice) * 1.25 +
-    usage.cacheReadTokens * perToken(model.inputPrice) * 0.1 +
-    usage.outputTokens * perToken(model.outputPrice)
+    usage.inputTokens * perToken(pricing.input) +
+    usage.cacheWriteTokens * perToken(pricing.input) * 1.25 +
+    usage.cacheReadTokens * perToken(pricing.input) * 0.1 +
+    usage.outputTokens * perToken(pricing.output)
   );
 }
 

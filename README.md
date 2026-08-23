@@ -1,10 +1,21 @@
 # ctb-code
 
-A terminal coding agent built on the Claude API — the same shape as Claude Code,
-in about 3,700 lines of TypeScript you can read in one sitting.
+A terminal coding agent — the same shape as Claude Code, in about 4,900 lines of
+TypeScript you can read in one sitting.
 
 It streams responses, calls tools against your real files, asks before it changes
 anything, and remembers the conversation between runs.
+
+It runs against **Claude** or against **any OpenAI-compatible server** — Ollama,
+llama.cpp, LM Studio, vLLM — including one on another machine. Pointing it at a
+self-hosted model is one flag, and no Claude credentials are read or required:
+
+```bash
+ctb --base-url my-mac.local:11434 --model qwen3-coder:30b
+```
+
+See [docs/local-llm-macos.md](docs/local-llm-macos.md) for how to stand that
+server up on a Mac and reach it safely from another machine.
 
 ```
 $ ctb
@@ -42,13 +53,20 @@ Requires Node 22+ (uses `fs.glob`).
 npm install && npm run build && npm link
 ```
 
-Authenticate with either:
+Then pick a backend.
+
+**A local model** — nothing else to configure:
+
+```bash
+ctb --base-url my-mac.local:11434 --model qwen3-coder:30b
+```
+
+**Claude** — set `ANTHROPIC_API_KEY`, or run `ant auth login` to store a profile
+the SDK picks up automatically:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
-
-or `ant auth login`, which stores a profile the SDK picks up automatically.
 
 ## Usage
 
@@ -59,21 +77,38 @@ ctb -p "summarize" < notes.md    # read extra context from stdin
 ctb --continue                   # resume the last session in this directory
 ```
 
+```bash
+ctb -u mac.local:11434 -m qwen3-coder:30b   # a model on another machine
+ctb --base-url mac.local:11434 --list-models
+```
+
 | Flag | Meaning |
 | --- | --- |
 | `-p, --print <prompt>` | Run one prompt non-interactively and exit |
-| `-m, --model <name>` | `opus` (default), `sonnet`, `haiku`, or a full model id |
-| `-e, --effort <level>` | `low` … `max`. Default `xhigh` |
+| `-m, --model <name>` | Claude: `opus` (default), `sonnet`, `haiku`. Self-hosted: the id the server advertises |
+| `-u, --base-url <url>` | OpenAI-compatible server. **Setting this switches the backend off Claude entirely** |
+| `--provider <name>` | Force `anthropic` or `openai`; inferred from `--base-url` otherwise |
+| `--api-key <key>` | Bearer token, if the server wants one |
+| `--context-window <n>` | Context size of a self-hosted model (default 32768) |
+| `--max-output-tokens <n>` | Output cap for a self-hosted model (default 8192) |
+| `--list-models` | Ask the server what it can serve, then exit |
+| `-e, --effort <level>` | `low` … `max`. Default `xhigh`. Claude only |
 | `-c, --continue` | Resume the most recent session in this directory |
 | `-r, --resume <id>` | Resume a specific session |
 | `-C, --cwd <dir>` | Use `<dir>` as the workspace root |
 | `--accept-edits` | Pre-approve file writes and edits; shell commands still ask |
 | `--dangerously-skip-permissions` | Approve everything without asking |
 
+Every flag has an environment variable: `CTB_BASE_URL`, `CTB_MODEL`,
+`CTB_API_KEY`, `CTB_PROVIDER`, `CTB_CONTEXT_WINDOW`, `CTB_MAX_OUTPUT_TOKENS`.
+
 ### Slash commands
 
-`/help` `/clear` `/compact` `/model` `/effort` `/cost` `/tools` `/permissions`
-`/todos` `/sessions` `/init` `/version` `/exit`
+`/help` `/clear` `/compact` `/model` `/provider` `/effort` `/cost` `/tools`
+`/permissions` `/todos` `/sessions` `/init` `/version` `/exit`
+
+`/provider` shows which backend the session is talking to. `/model` lists what
+the current backend offers and switches between them mid-session.
 
 `/init` asks the agent to write a `CTB.md` describing your project, which is then
 loaded into the system prompt of every future session in that directory.
@@ -128,27 +163,44 @@ once. Paths outside the workspace root are always flagged, even in `acceptEdits`
 ```
 index.ts      CLI parsing, REPL loop, one-shot mode
   agent.ts      the loop: stream -> tools -> results -> stream again
+    providers/    the seam: anthropic.ts, openai.ts, and the neutral types
     tools/        read write edit bash glob grep list todo
     permissions   decides; never touches the terminal
     session       message history, usage, persistence
   ui/terminal   all I/O: prompts, spinner, approval dialogs, interrupts
 ```
 
-The loop is a manual streaming loop over `client.beta.messages.stream()` rather
-than the SDK's tool runner, because the harness needs to gate each tool call on a
-human decision and render its own diffs.
+### The provider seam
 
-Notable request settings:
+Everything above `providers/` speaks one neutral message type and never imports
+a vendor SDK. A provider translates that to and from one wire format and streams
+text and reasoning back through callbacks. Adding a backend means implementing
+one interface — five properties and two methods.
 
-- **Adaptive thinking** with `display: "summarized"`, so reasoning is visible
-- **Effort** defaults to `xhigh`, the sweet spot for agentic coding work
-- **Prompt caching** — one breakpoint after the frozen system prompt, plus
-  top-level auto-caching for the moving end of the conversation. The system
-  prompt and tool list are byte-stable for the whole session so the prefix
-  actually hits
-- **Server-side compaction** and **refusal fallbacks**, both of which degrade
-  gracefully: if the API rejects either beta, the agent disables them, says so
-  once, and retries
+The agent loop, the tools, the permission engine, and the session file are all
+backend-agnostic. A session records which backend it used, so `--continue` comes
+back on the same one, and passing explicit flags moves an existing conversation
+between Claude and a local model.
+
+**`providers/anthropic.ts`** keeps the features that are specific to that API:
+adaptive thinking, effort, prompt caching with a stable prefix, server-side
+compaction, and refusal fallbacks. If the API rejects a beta, it disables it,
+says so once, and retries.
+
+**`providers/openai.ts`** assumes as little as possible, because self-hosted
+servers vary. Beyond the basic chat-completions call it handles the things that
+actually break in practice:
+
+- reasoning arriving either as `reasoning_content` or inline in `<think>` tags,
+  including tags split across chunk boundaries — kept out of the answer text and
+  never replayed into the next request
+- `finish_reason: "stop"` reported alongside tool calls, which several servers do
+- tool arguments wrapped in a code fence or prose, recovered by a balanced-brace
+  scan rather than failing the call
+- `stream_options` rejected by stricter servers — retried once without it
+- missing tool-call ids, unreachable hosts, a base URL missing its `/v1`
+
+Local models pay nothing per token, so the cost readout is replaced by `local`.
 
 Sessions are stored as JSON under `~/.ctb-code/sessions/`.
 
@@ -158,11 +210,15 @@ Sessions are stored as JSON under `~/.ctb-code/sessions/`.
 npm test
 ```
 
-88 checks across three suites. `tools.test.mjs` drives every tool against a real
-temp workspace. `agent.test.mjs` and `system.test.mjs` run the real CLI binary
-against a mock Anthropic server that replays scripted SSE streams, covering the
-tool round-trip, permission denial, parallel calls, beta degradation, error
-reporting, and session persistence — no API key or network needed.
+141 checks across four suites, none of which need an API key or a network.
+
+- `tools.test.mjs` drives every tool against a real temp workspace
+- `agent.test.mjs` and `system.test.mjs` run the real CLI binary against a mock
+  Anthropic server replaying scripted SSE, covering the tool round-trip,
+  permission denial, parallel calls, beta degradation, and session persistence
+- `openai.test.mjs` does the same against a mock OpenAI-compatible server, plus
+  the local-model quirks listed above and the unit-level argument parsing and
+  message conversion
 
 ## Limitations
 
@@ -170,7 +226,10 @@ reporting, and session persistence — no API key or network needed.
 - Single workspace root; `cd` does not persist between `bash` calls
 - `grep` is a Node implementation, not ripgrep — fine for normal repos, slow on
   very large ones
-- Cost figures are estimates from public list prices
+- Cost figures are estimates from public list prices, and only for Claude
+- The OpenAI-compatible backend sends no images and does no prompt caching
+- Small local models are the weak link, not the harness: below roughly 7B,
+  expect wrong tool choices and invented paths
 
 ## License
 

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { getTool, TOOLS, toolDefinitions } from "../dist/tools/index.js";
+import { getTool, TOOLS, toolSpecs } from "../dist/tools/index.js";
 import { FileState } from "../dist/fileState.js";
 import { PermissionEngine } from "../dist/permissions.js";
 import { TodoStore } from "../dist/tools/todo.js";
@@ -26,9 +26,9 @@ const expectErr = async (name, n, i, needle) => {
 };
 
 console.log("\n[schema]");
-const defs = toolDefinitions();
+const defs = toolSpecs();
 check("all tools have definitions", defs.length === TOOLS.length);
-check("every schema is an object type", defs.every(d => d.input_schema.type === "object"));
+check("every schema is an object type", defs.every(d => d.inputSchema.type === "object"));
 check("every tool has a description", defs.every(d => d.description.length > 40));
 
 console.log("\n[write / read]");

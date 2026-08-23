@@ -1,7 +1,7 @@
 {
   "name": "ctb-code",
   "version": "0.1.0",
-  "description": "A terminal coding agent built on the Claude API",
+  "description": "A terminal coding agent that runs against Claude or any OpenAI-compatible local LLM server.",
   "type": "module",
   "bin": {
     "ctb": "./dist/index.js"
@@ -19,7 +19,7 @@
     "dev": "node --experimental-strip-types src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
-    "test": "npm run build && node test/tools.test.mjs && node test/agent.test.mjs && node test/system.test.mjs",
+    "test": "npm run build && node test/tools.test.mjs && node test/agent.test.mjs && node test/openai.test.mjs && node test/system.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

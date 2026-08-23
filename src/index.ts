@@ -1,15 +1,21 @@
 #!/usr/bin/env node
-import Anthropic from "@anthropic-ai/sdk";
 import { execFile } from "node:child_process";
 import { fstatSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { Agent, describeApiError } from "./agent.js";
+import { Agent } from "./agent.js";
 import { isCommand, runCommand } from "./commands.js";
-import { DEFAULT_EFFORT, PRODUCT, VERSION, resolveModel, type EffortLevel } from "./config.js";
+import { DEFAULT_EFFORT, MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
 import { FileState } from "./fileState.js";
 import { PermissionEngine, type PermissionMode } from "./permissions.js";
+import {
+  createProvider,
+  listRemoteModels,
+  resolveProviderConfig,
+  type ProviderConfig,
+} from "./providers/index.js";
+import { ProviderConfigError } from "./providers/types.js";
 import { Session } from "./session.js";
 import { buildSystemPrompt, loadProjectContext } from "./systemPrompt.js";
 import { Terminal } from "./ui/terminal.js";
@@ -21,6 +27,12 @@ const execFileAsync = promisify(execFile);
 interface CliOptions {
   prompt?: string;
   model?: string;
+  provider?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  listModels: boolean;
   effort?: EffortLevel;
   permissionMode: PermissionMode;
   resumeId?: string;
@@ -34,6 +46,7 @@ function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
     permissionMode: "default",
     continueLast: false,
+    listModels: false,
     cwd: process.cwd(),
     help: false,
     version: false,
@@ -60,6 +73,25 @@ function parseArgs(argv: string[]): CliOptions {
       case "-m":
       case "--model":
         options.model = next();
+        break;
+      case "--provider":
+        options.provider = next();
+        break;
+      case "-u":
+      case "--base-url":
+        options.baseUrl = next();
+        break;
+      case "--api-key":
+        options.apiKey = next();
+        break;
+      case "--context-window":
+        options.contextWindow = Number(next());
+        break;
+      case "--max-output-tokens":
+        options.maxOutputTokens = Number(next());
+        break;
+      case "--list-models":
+        options.listModels = true;
         break;
       case "-e":
       case "--effort":
@@ -105,10 +137,22 @@ Usage
   ${PRODUCT} "fix the build"       run one prompt and exit
   ${PRODUCT} -p "..." < file       read extra context from stdin
 
-Options
+Model options
+  -m, --model <name>           model to use. For Claude: opus | sonnet | haiku.
+                               For a self-hosted server: the id it advertises
+  -u, --base-url <url>         OpenAI-compatible server, e.g.
+                               http://mac.local:11434/v1. Setting this switches
+                               the backend away from the Claude API entirely
+      --provider <name>        force "anthropic" or "openai" (inferred otherwise)
+      --api-key <key>          bearer token, if your server wants one
+      --context-window <n>     context size of a self-hosted model (default 32768)
+      --max-output-tokens <n>  output cap for a self-hosted model (default 8192)
+      --list-models            ask the server what it can serve, then exit
+  -e, --effort <level>         low | medium | high | xhigh | max (default ${DEFAULT_EFFORT}).
+                               Claude only; other backends ignore it
+
+Session options
   -p, --print <prompt>         run a single prompt non-interactively and exit
-  -m, --model <name>           opus | sonnet | haiku, or a full model id
-  -e, --effort <level>         low | medium | high | xhigh | max (default ${DEFAULT_EFFORT})
   -c, --continue               resume the most recent session in this directory
   -r, --resume <id>            resume a specific session
   -C, --cwd <dir>              use <dir> as the workspace root
@@ -118,8 +162,15 @@ Options
   -h, --help                   show this help
   -v, --version                show version
 
-Authentication
-  Set ANTHROPIC_API_KEY, or sign in with \`ant auth login\`.
+Environment
+  CTB_BASE_URL, CTB_MODEL, CTB_API_KEY, CTB_PROVIDER,
+  CTB_CONTEXT_WINDOW, CTB_MAX_OUTPUT_TOKENS
+  ANTHROPIC_API_KEY            used only by the Claude backend
+
+Examples
+  ${PRODUCT}                                       Claude (needs ANTHROPIC_API_KEY)
+  ${PRODUCT} -u mac.local:11434 -m qwen3-coder:30b  a model on another machine
+  CTB_BASE_URL=mac.local:11434 CTB_MODEL=... ${PRODUCT}
 `);
 }
 
@@ -135,27 +186,14 @@ async function detectGit(cwd: string): Promise<{ isRepo: boolean; branch?: strin
   }
 }
 
-function createClient(ui: Terminal): Anthropic | null {
-  try {
-    return new Anthropic({ maxRetries: 3 });
-  } catch (error) {
-    ui.error("Could not create an API client.");
-    ui.info(
-      "Set ANTHROPIC_API_KEY in your environment, or sign in with `ant auth login`.",
-    );
-    ui.info(error instanceof Error ? error.message : String(error));
-    return null;
-  }
-}
-
 function banner(ui: Terminal, session: Session, mode: PermissionMode): void {
   ui.blank();
   ui.line(`${c.accent(style.bold(PRODUCT))} ${c.muted(VERSION)}`);
   ui.line(
     c.muted(
-      `${session.model.label} · effort ${session.effort} · ${path.basename(
-        session.workspaceRoot,
-      )}`,
+      `${session.provider.label}${
+        session.provider.kind === "anthropic" ? ` · effort ${session.effort}` : ""
+      } · ${path.basename(session.workspaceRoot)}`,
     ),
   );
   if (mode === "yolo") {
@@ -169,8 +207,9 @@ function banner(ui: Terminal, session: Session, mode: PermissionMode): void {
 
 function statusLine(ui: Terminal, session: Session): void {
   const pressure = session.contextPressure();
+  const cost = session.totalCost();
   const parts = [
-    `$${session.totalCost().toFixed(4)}`,
+    ...(cost === null ? [] : [`$${cost.toFixed(4)}`]),
     `${formatTokens(session.lastInputTokens)} ctx`,
   ];
   if (pressure > 0.6) parts.push(`${Math.round(pressure * 100)}% of window`);
@@ -199,10 +238,19 @@ async function main(): Promise<void> {
     return;
   }
 
-  const client = createClient(ui);
-  if (!client) {
-    process.exitCode = 1;
-    return;
+  // ------------------------------------------------------------ provider
+
+  const cliProvider = {
+    provider: options.provider,
+    model: options.model,
+    baseUrl: options.baseUrl,
+    apiKey: options.apiKey,
+    contextWindow: options.contextWindow,
+    maxOutputTokens: options.maxOutputTokens,
+  };
+
+  if (options.listModels) {
+    return listModelsAndExit(ui, cliProvider);
   }
 
   // ------------------------------------------------------------- session
@@ -221,15 +269,28 @@ async function main(): Promise<void> {
   }
   session ??= new Session(workspaceRoot);
 
-  if (options.model) {
-    const model = resolveModel(options.model);
-    if (!model) {
-      ui.error(`Unknown model: ${options.model}`);
+  // A resumed session remembers which backend it used. Explicit flags win, so
+  // the same conversation can be moved between Claude and a local model.
+  let providerConfig: ProviderConfig;
+  try {
+    const hasOverride =
+      cliProvider.provider !== undefined ||
+      cliProvider.model !== undefined ||
+      cliProvider.baseUrl !== undefined;
+    providerConfig =
+      !hasOverride && session.savedProviderConfig
+        ? session.savedProviderConfig
+        : resolveProviderConfig(cliProvider);
+    session.setProvider(createProvider(providerConfig), providerConfig);
+  } catch (error) {
+    if (error instanceof ProviderConfigError) {
+      ui.error(error.message);
       process.exitCode = 1;
       return;
     }
-    session.setModel(model.id);
+    throw error;
   }
+
   if (options.effort) session.setEffort(options.effort);
 
   // -------------------------------------------------------------- context
@@ -239,7 +300,7 @@ async function main(): Promise<void> {
   const systemPrompt = buildSystemPrompt(
     {
       workspaceRoot,
-      model: session.model.id,
+      model: session.provider.modelId,
       isGitRepo: git.isRepo,
       gitBranch: git.branch,
       platform: `${process.platform} (${process.arch})`,
@@ -256,7 +317,6 @@ async function main(): Promise<void> {
   }
 
   const agent = new Agent({
-    client,
     session,
     ui,
     permissions,
@@ -318,7 +378,7 @@ async function main(): Promise<void> {
     }
 
     if (isCommand(input)) {
-      const result = await runCommand(input, { session, ui, permissions, client });
+      const result = await runCommand(input, { session, ui, permissions });
       if (result.kind === "exit") break;
       if (result.kind !== "prompt") {
         await session.save();
@@ -368,6 +428,35 @@ async function afterTurn(
  * delivered nothing within `idleTimeoutMs` is treated as empty. A plain file
  * redirect (`< file`) always reaches EOF, so it is read without a deadline.
  */
+/** `--list-models`: ask the configured server what it can serve. */
+async function listModelsAndExit(
+  ui: Terminal,
+  cliProvider: Parameters<typeof resolveProviderConfig>[0],
+): Promise<void> {
+  let config: ProviderConfig;
+  try {
+    config = resolveProviderConfig({ ...cliProvider, model: cliProvider.model ?? "probe" });
+  } catch (error) {
+    ui.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+    return;
+  }
+
+  if (config.kind !== "openai") {
+    ui.line(Object.keys(MODELS).join("\n"));
+    return;
+  }
+
+  const models = await listRemoteModels(config);
+  if (models.length === 0) {
+    ui.error(`No models reported by ${config.baseUrl}.`);
+    ui.info("Check that the server is running and that the URL ends in /v1.");
+    process.exitCode = 1;
+    return;
+  }
+  ui.line(models.join("\n"));
+}
+
 async function readStdin(idleTimeoutMs = 300): Promise<string> {
   let redirectedFromFile = false;
   try {
@@ -408,6 +497,8 @@ async function readStdin(idleTimeoutMs = 300): Promise<string> {
 
 main().catch((error: unknown) => {
   process.stdout.write("\n");
-  process.stderr.write(`${PRODUCT}: ${describeApiError(error)}\n`);
+  process.stderr.write(
+    `${PRODUCT}: ${error instanceof Error ? error.message : String(error)}\n`,
+  );
   process.exitCode = 1;
 });

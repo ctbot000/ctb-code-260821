@@ -1,4 +1,3 @@
-import type Anthropic from "@anthropic-ai/sdk";
 import type { FileState } from "../fileState.js";
 import type { PermissionEngine, PermissionRequest } from "../permissions.js";
 import type { TodoStore } from "./todo.js";
@@ -26,7 +25,8 @@ export interface ToolResult {
 export interface Tool<Input = Record<string, unknown>> {
   name: string;
   description: string;
-  inputSchema: Anthropic.Beta.BetaTool["input_schema"];
+  /** JSON Schema for the tool arguments. */
+  inputSchema: Record<string, unknown>;
   /**
    * Read-only tools are auto-approved and safe to run concurrently. Mutating
    * tools are serialized so the user sees one prompt at a time and so two
