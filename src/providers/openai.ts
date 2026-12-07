@@ -275,7 +275,7 @@ export class OpenAIProvider implements Provider {
     }
     if (error instanceof HttpFailure) {
       if (error.status === 401 || error.status === 403) {
-        return `The model server rejected the credentials (HTTP ${error.status}). Set --api-key or CTB_API_KEY if it requires one.`;
+        return `The model server rejected the credentials (HTTP ${error.status}). Set --api-key or CTB260821_API_KEY if it requires one.`;
       }
       if (error.status === 404) {
         return `The model server returned 404 for ${error.baseUrl}/chat/completions. The base URL usually needs to end in /v1.`;

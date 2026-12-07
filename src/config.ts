@@ -6,7 +6,9 @@ import path from "node:path";
  * Runtime-mutable settings live on the Session (see session.ts).
  */
 
-export const PRODUCT = "ctb-code";
+export const PRODUCT = "ctb-code-260821";
+/** The executable name, as installed by package.json "bin". */
+export const COMMAND = "ctb-260821";
 export const VERSION = "0.1.0";
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
@@ -162,7 +164,7 @@ export const IGNORED_DIRECTORIES = new Set([
 ]);
 
 /** Files the agent reads for project-specific instructions, in priority order. */
-export const CONTEXT_FILENAMES = ["CTB.md", "AGENTS.md", "CLAUDE.md"];
+export const CONTEXT_FILENAMES = ["CTB-260821.md", "AGENTS.md", "CLAUDE.md"];
 
 export const CONFIG_DIR = path.join(os.homedir(), `.${PRODUCT}`);
 export const SESSIONS_DIR = path.join(CONFIG_DIR, "sessions");

@@ -41,8 +41,8 @@ export function resolveProviderConfig(
   cli: ProviderCliOptions,
   env: NodeJS.ProcessEnv = process.env,
 ): ProviderConfig {
-  const baseUrl = cli.baseUrl ?? env["CTB_BASE_URL"] ?? undefined;
-  const explicitKind = (cli.provider ?? env["CTB_PROVIDER"]) as ProviderKind | undefined;
+  const baseUrl = cli.baseUrl ?? env["CTB260821_BASE_URL"] ?? undefined;
+  const explicitKind = (cli.provider ?? env["CTB260821_PROVIDER"]) as ProviderKind | undefined;
 
   if (explicitKind && explicitKind !== "anthropic" && explicitKind !== "openai") {
     throw new ProviderConfigError(
@@ -51,23 +51,23 @@ export function resolveProviderConfig(
   }
 
   const kind: ProviderKind = explicitKind ?? (baseUrl ? "openai" : "anthropic");
-  const model = cli.model ?? env["CTB_MODEL"];
-  const apiKey = cli.apiKey ?? env["CTB_API_KEY"];
+  const model = cli.model ?? env["CTB260821_MODEL"];
+  const apiKey = cli.apiKey ?? env["CTB260821_API_KEY"];
 
   const contextWindow =
-    cli.contextWindow ?? numberFromEnv(env["CTB_CONTEXT_WINDOW"]) ?? undefined;
+    cli.contextWindow ?? numberFromEnv(env["CTB260821_CONTEXT_WINDOW"]) ?? undefined;
   const maxOutputTokens =
-    cli.maxOutputTokens ?? numberFromEnv(env["CTB_MAX_OUTPUT_TOKENS"]) ?? undefined;
+    cli.maxOutputTokens ?? numberFromEnv(env["CTB260821_MAX_OUTPUT_TOKENS"]) ?? undefined;
 
   if (kind === "openai") {
     if (!baseUrl) {
       throw new ProviderConfigError(
-        'The "openai" provider needs a server address. Pass --base-url http://host:port/v1 or set CTB_BASE_URL.',
+        'The "openai" provider needs a server address. Pass --base-url http://host:port/v1 or set CTB260821_BASE_URL.',
       );
     }
     if (!model) {
       throw new ProviderConfigError(
-        "No model selected. Pass --model <name> or set CTB_MODEL. Run `ctb --base-url <url> --list-models` to see what the server offers.",
+        "No model selected. Pass --model <name> or set CTB260821_MODEL. Run `ctb-260821 --base-url <url> --list-models` to see what the server offers.",
       );
     }
     return { kind, modelId: model, baseUrl: normalizeBaseUrl(baseUrl), apiKey, contextWindow, maxOutputTokens };

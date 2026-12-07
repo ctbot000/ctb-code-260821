@@ -1,10 +1,10 @@
 {
-  "name": "ctb-code",
+  "name": "ctb-code-260821",
   "version": "0.1.0",
   "description": "A terminal coding agent that runs against Claude or any OpenAI-compatible local LLM server.",
   "type": "module",
   "bin": {
-    "ctb": "./dist/index.js"
+    "ctb-260821": "./dist/index.js"
   },
   "main": "./dist/index.js",
   "engines": {

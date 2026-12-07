@@ -113,7 +113,7 @@ console.log("\n[V] provider selection");
     local.baseUrl === "http://mac.local:11434/v1", local.baseUrl);
   const explicit = resolveProviderConfig({ baseUrl: "http://h:1/v1", model: "m" }, {});
   check("an existing /v1 is left alone", explicit.baseUrl === "http://h:1/v1", explicit.baseUrl);
-  const fromEnv = resolveProviderConfig({}, { CTB_BASE_URL: "h:2", CTB_MODEL: "m" });
+  const fromEnv = resolveProviderConfig({}, { CTB260821_BASE_URL: "h:2", CTB260821_MODEL: "m" });
   check("env vars work too", fromEnv.kind === "openai" && fromEnv.modelId === "m", JSON.stringify(fromEnv));
   const claude = resolveProviderConfig({}, {});
   check("no base URL means Claude", claude.kind === "anthropic" && claude.modelId === "claude-opus-5");
@@ -238,7 +238,7 @@ console.log("\n[Z] degradation and errors");
 
   const unauthorized = await startOpenAIMock([], { status: 401 });
   const un = await cli(root, ["-u", unauthorized.url, "-m", "m", "-p", "hi"]);
-  check("401 points at --api-key", /--api-key|CTB_API_KEY/.test(un.stdout + un.stderr), un.stdout + un.stderr);
+  check("401 points at --api-key", /--api-key|CTB260821_API_KEY/.test(un.stdout + un.stderr), un.stdout + un.stderr);
   await unauthorized.close();
 
   const listing = await startOpenAIMock([], { models: ["qwen3-coder:30b", "llama3.2:3b"] });
@@ -257,7 +257,7 @@ console.log("\n[S] session persistence records the backend");
   const mock = await startOpenAIMock([textTurn("noted")]);
   await cli(root, ["-u", mock.url, "-m", "mock-model", "-p", "remember"], { HOME: home });
 
-  const dir = path.join(home, ".ctb-code", "sessions");
+  const dir = path.join(home, ".ctb-code-260821", "sessions");
   const files = await fs.readdir(dir).catch(() => []);
   const saved = JSON.parse(await fs.readFile(path.join(dir, files[0]), "utf8"));
   check("records the openai backend", saved.provider.kind === "openai", JSON.stringify(saved.provider));

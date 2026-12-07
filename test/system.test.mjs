@@ -93,7 +93,7 @@ console.log("\n[H] session persistence and --continue");
   const mock = await serve((_req, res) => sse(res, turn([{ kind: "text", text: "noted" }], "end_turn")));
 
   await cli(mock.url, root, ["-p", "remember apples"], { HOME: home });
-  const sessionsDir = path.join(home, ".ctb-code", "sessions");
+  const sessionsDir = path.join(home, ".ctb-code-260821", "sessions");
   const files = await fs.readdir(sessionsDir).catch(() => []);
   check("writes a session file", files.length === 1, JSON.stringify(files));
 

@@ -1,4 +1,4 @@
-import { MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
+import { COMMAND, MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
 import type { PermissionEngine, PermissionMode } from "./permissions.js";
 import { createProvider, listRemoteModels } from "./providers/index.js";
 import { textOf } from "./providers/types.js";
@@ -255,18 +255,18 @@ const COMMANDS: Command[] = [
           )}  ${entry.preview || c.muted("(empty)")}`,
         );
       }
-      ui.info(`\nResume with: ${PRODUCT} --resume <id>`);
+      ui.info(`\nResume with: ${COMMAND} --resume <id>`);
       ui.blank();
       return { kind: "handled" };
     },
   },
   {
     name: "init",
-    summary: "Write a CTB.md describing this project for future sessions",
+    summary: "Write a CTB-260821.md describing this project for future sessions",
     async run() {
       return {
         kind: "prompt",
-        text: `Create a CTB.md file at the workspace root that documents this project for a future coding agent session.
+        text: `Create a CTB-260821.md file at the workspace root that documents this project for a future coding agent session.
 
 Investigate the repository first - build files, scripts, source layout, tests, and any existing README or contributor docs. Then write a concise file covering:
 
@@ -275,7 +275,7 @@ Investigate the repository first - build files, scripts, source layout, tests, a
 - How the code is organized, and where the important entry points are
 - Conventions a newcomer would otherwise get wrong: style, patterns, testing approach
 
-Keep it short and specific. Do not pad it with generic advice, and do not restate what is obvious from a directory listing. If a CTB.md already exists, improve it rather than replacing it wholesale.`,
+Keep it short and specific. Do not pad it with generic advice, and do not restate what is obvious from a directory listing. If a CTB-260821.md already exists, improve it rather than replacing it wholesale.`,
       };
     },
   },

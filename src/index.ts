@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { Agent } from "./agent.js";
 import { isCommand, runCommand } from "./commands.js";
-import { DEFAULT_EFFORT, MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
+import { COMMAND, DEFAULT_EFFORT, MODELS, PRODUCT, VERSION, type EffortLevel } from "./config.js";
 import { FileState } from "./fileState.js";
 import { PermissionEngine, type PermissionMode } from "./permissions.js";
 import {
@@ -124,7 +124,7 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  // A bare prompt on the command line runs one-shot, like `ctb "fix the build"`.
+  // A bare prompt on the command line runs one-shot, like `ctb-260821 "fix the build"`.
   if (!options.prompt && positional.length > 0) options.prompt = positional.join(" ");
   return options;
 }
@@ -133,9 +133,9 @@ function printHelp(): void {
   process.stdout.write(`${PRODUCT} ${VERSION} - a terminal coding agent
 
 Usage
-  ${PRODUCT}                       start an interactive session
-  ${PRODUCT} "fix the build"       run one prompt and exit
-  ${PRODUCT} -p "..." < file       read extra context from stdin
+  ${COMMAND}                       start an interactive session
+  ${COMMAND} "fix the build"       run one prompt and exit
+  ${COMMAND} -p "..." < file       read extra context from stdin
 
 Model options
   -m, --model <name>           model to use. For Claude: opus | sonnet | haiku.
@@ -163,14 +163,14 @@ Session options
   -v, --version                show version
 
 Environment
-  CTB_BASE_URL, CTB_MODEL, CTB_API_KEY, CTB_PROVIDER,
-  CTB_CONTEXT_WINDOW, CTB_MAX_OUTPUT_TOKENS
+  CTB260821_BASE_URL, CTB260821_MODEL, CTB260821_API_KEY, CTB260821_PROVIDER,
+  CTB260821_CONTEXT_WINDOW, CTB260821_MAX_OUTPUT_TOKENS
   ANTHROPIC_API_KEY            used only by the Claude backend
 
 Examples
-  ${PRODUCT}                                       Claude (needs ANTHROPIC_API_KEY)
-  ${PRODUCT} -u mac.local:11434 -m qwen3-coder:30b  a model on another machine
-  CTB_BASE_URL=mac.local:11434 CTB_MODEL=... ${PRODUCT}
+  ${COMMAND}                                       Claude (needs ANTHROPIC_API_KEY)
+  ${COMMAND} -u mac.local:11434 -m qwen3-coder:30b  a model on another machine
+  CTB260821_BASE_URL=mac.local:11434 CTB260821_MODEL=... ${COMMAND}
 `);
 }
 
@@ -397,7 +397,7 @@ async function main(): Promise<void> {
 
   await ui.stop();
   await session.save();
-  ui.info(`Session ${session.id.slice(0, 8)} saved. Resume with: ${PRODUCT} --resume ${session.id}`);
+  ui.info(`Session ${session.id.slice(0, 8)} saved. Resume with: ${COMMAND} --resume ${session.id}`);
 }
 
 async function afterTurn(

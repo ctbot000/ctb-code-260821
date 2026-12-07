@@ -1,4 +1,4 @@
-# ctb-code
+# ctb-code-260821
 
 A terminal coding agent — the same shape as Claude Code, in about 4,900 lines of
 TypeScript you can read in one sitting.
@@ -11,15 +11,15 @@ llama.cpp, LM Studio, vLLM — including one on another machine. Pointing it at 
 self-hosted model is one flag, and no Claude credentials are read or required:
 
 ```bash
-ctb --base-url my-mac.local:11434 --model qwen3-coder:30b
+ctb-260821 --base-url my-mac.local:11434 --model qwen3-coder:30b
 ```
 
 See [docs/local-llm-macos.md](docs/local-llm-macos.md) for how to stand that
 server up on a Mac and reach it safely from another machine.
 
 ```
-$ ctb
-ctb-code 0.1.0
+$ ctb-260821
+ctb-code-260821 0.1.0
 Opus 5 · effort xhigh · my-project
 /help for commands, /exit to quit
 
@@ -58,7 +58,7 @@ Then pick a backend.
 **A local model** — nothing else to configure:
 
 ```bash
-ctb --base-url my-mac.local:11434 --model qwen3-coder:30b
+ctb-260821 --base-url my-mac.local:11434 --model qwen3-coder:30b
 ```
 
 **Claude** — set `ANTHROPIC_API_KEY`, or run `ant auth login` to store a profile
@@ -71,15 +71,15 @@ export ANTHROPIC_API_KEY=sk-ant-...
 ## Usage
 
 ```bash
-ctb                              # interactive session
-ctb "why does the build fail?"   # one prompt, then exit
-ctb -p "summarize" < notes.md    # read extra context from stdin
-ctb --continue                   # resume the last session in this directory
+ctb-260821                              # interactive session
+ctb-260821 "why does the build fail?"   # one prompt, then exit
+ctb-260821 -p "summarize" < notes.md    # read extra context from stdin
+ctb-260821 --continue                   # resume the last session in this directory
 ```
 
 ```bash
-ctb -u mac.local:11434 -m qwen3-coder:30b   # a model on another machine
-ctb --base-url mac.local:11434 --list-models
+ctb-260821 -u mac.local:11434 -m qwen3-coder:30b   # a model on another machine
+ctb-260821 --base-url mac.local:11434 --list-models
 ```
 
 | Flag | Meaning |
@@ -99,8 +99,8 @@ ctb --base-url mac.local:11434 --list-models
 | `--accept-edits` | Pre-approve file writes and edits; shell commands still ask |
 | `--dangerously-skip-permissions` | Approve everything without asking |
 
-Every flag has an environment variable: `CTB_BASE_URL`, `CTB_MODEL`,
-`CTB_API_KEY`, `CTB_PROVIDER`, `CTB_CONTEXT_WINDOW`, `CTB_MAX_OUTPUT_TOKENS`.
+Every flag has an environment variable: `CTB260821_BASE_URL`, `CTB260821_MODEL`,
+`CTB260821_API_KEY`, `CTB260821_PROVIDER`, `CTB260821_CONTEXT_WINDOW`, `CTB260821_MAX_OUTPUT_TOKENS`.
 
 ### Slash commands
 
@@ -110,7 +110,7 @@ Every flag has an environment variable: `CTB_BASE_URL`, `CTB_MODEL`,
 `/provider` shows which backend the session is talking to. `/model` lists what
 the current backend offers and switches between them mid-session.
 
-`/init` asks the agent to write a `CTB.md` describing your project, which is then
+`/init` asks the agent to write a `CTB-260821.md` describing your project, which is then
 loaded into the system prompt of every future session in that directory.
 
 ### Keys
@@ -208,7 +208,7 @@ actually break in practice:
 
 Local models pay nothing per token, so the cost readout is replaced by `local`.
 
-Sessions are stored as JSON under `~/.ctb-code/sessions/`.
+Sessions are stored as JSON under `~/.ctb-code-260821/sessions/`.
 
 ## Tests
 

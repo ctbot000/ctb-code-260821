@@ -1,12 +1,12 @@
-# Running ctb-code against a local LLM on macOS
+# Running ctb-code-260821 against a local LLM on macOS
 
-The goal: a Mac serves a model, and `ctb` talks to it from wherever you work.
+The goal: a Mac serves a model, and `ctb-260821` talks to it from wherever you work.
 Nothing in the loop touches the Claude API.
 
 ```
    your laptop                        the Mac serving the model
   ┌──────────────┐                   ┌─────────────────────────┐
-  │  ctb -u ...  │ ── HTTP /v1 ────▶ │  Ollama on :11434       │
+  │  ctb-260821 -u ...  │ ── HTTP /v1 ────▶ │  Ollama on :11434       │
   └──────────────┘                   │  qwen3-coder, gpt-oss…  │
                                      └─────────────────────────┘
 ```
@@ -42,7 +42,7 @@ nothing, and run nothing. In Ollama's library, models that support it carry a
 | 64 GB+ | `qwen2.5-coder:32b`, `devstral:24b` | `ollama pull devstral:24b` |
 
 `qwen3-coder` and `devstral` are trained for agentic tool use and are the safest
-starting points. `gpt-oss` also emits reasoning, which ctb-code renders as a
+starting points. `gpt-oss` also emits reasoning, which ctb-code-260821 renders as a
 separate dim `thinking` section rather than mixing it into the answer.
 
 Smaller than 7B will mostly disappoint: weak models call the wrong tool, invent
@@ -60,7 +60,7 @@ text with `tool_calls: null`:
 {"name": "read", "arguments": {"file_path": "src/stats.js"}}
 ```
 
-ctb-code recovers those, so the tool still runs. But the same weakness shows up
+ctb-code-260821 recovers those, so the tool still runs. But the same weakness shows up
 in ways nothing can recover — arguments that aren't valid JSON, an edit with a
 stray brace in it. Treat 7B as the floor for toy work and step up for anything
 real.
@@ -91,10 +91,10 @@ OLLAMA_CONTEXT_LENGTH=32768 ollama serve
 ```
 
 Raise it as far as your RAM tolerates; 32k is a sane floor for real work. Tell
-ctb-code the same number so its context gauge and `/compact` threshold match:
+ctb-code-260821 the same number so its context gauge and `/compact` threshold match:
 
 ```bash
-ctb --context-window 32768 ...
+ctb-260821 --context-window 32768 ...
 ```
 
 ## 4. Choose how to reach it
@@ -111,7 +111,7 @@ run the server normally (no `OLLAMA_HOST` change needed):
 OLLAMA_CONTEXT_LENGTH=32768 ollama serve
 ```
 
-On the machine running ctb-code:
+On the machine running ctb-code-260821:
 
 ```bash
 ssh -N -L 11434:127.0.0.1:11434 you@your-mac.local
@@ -168,10 +168,10 @@ curl http://127.0.0.1:11434/v1/models
 You should get JSON listing your models. If that works but the agent doesn't,
 the problem is the agent's configuration, not the network.
 
-## 6. Point ctb-code at it
+## 6. Point ctb-code-260821 at it
 
 ```bash
-ctb --base-url 127.0.0.1:11434 --model qwen3-coder:30b --context-window 32768
+ctb-260821 --base-url 127.0.0.1:11434 --model qwen3-coder:30b --context-window 32768
 ```
 
 `--base-url` is the whole switch. Naming it selects the OpenAI-compatible
@@ -182,16 +182,16 @@ Bare `host:port` is fine — the scheme and the `/v1` suffix are filled in.
 To avoid retyping:
 
 ```bash
-export CTB_BASE_URL=127.0.0.1:11434
-export CTB_MODEL=qwen3-coder:30b
-export CTB_CONTEXT_WINDOW=32768
-ctb
+export CTB260821_BASE_URL=127.0.0.1:11434
+export CTB260821_MODEL=qwen3-coder:30b
+export CTB260821_CONTEXT_WINDOW=32768
+ctb-260821
 ```
 
 Not sure what the server calls your model?
 
 ```bash
-ctb --base-url 127.0.0.1:11434 --list-models
+ctb-260821 --base-url 127.0.0.1:11434 --list-models
 ```
 
 ---
@@ -209,7 +209,7 @@ as unencrypted HTTP.
 - Don't port-forward `11434` through your router. If you need remote access,
   that's what Tailscale is for.
 - If you want a real token check, use llama.cpp below; it has `--api-key`, and
-  ctb-code will send it via `--api-key` / `CTB_API_KEY`.
+  ctb-code-260821 will send it via `--api-key` / `CTB260821_API_KEY`.
 
 ---
 
@@ -231,7 +231,7 @@ llama-server -hf ggml-org/Qwen2.5-Coder-14B-Instruct-GGUF \
 tool calling work.
 
 ```bash
-ctb --base-url 127.0.0.1:8080 --model qwen --api-key <the key you generated>
+ctb-260821 --base-url 127.0.0.1:8080 --model qwen --api-key <the key you generated>
 ```
 
 ### LM Studio
@@ -240,13 +240,13 @@ Enable the local server in the Developer tab, turn on **Serve on Local Network**
 then:
 
 ```bash
-ctb --base-url 127.0.0.1:1234 --model <id shown in LM Studio>
+ctb-260821 --base-url 127.0.0.1:1234 --model <id shown in LM Studio>
 ```
 
 ### vLLM
 
 ```bash
-ctb --base-url your-host:8000 --model <served-model-name>
+ctb-260821 --base-url your-host:8000 --model <served-model-name>
 ```
 
 ---
@@ -274,7 +274,7 @@ The setup in this guide was run end to end on:
 - Apple M5, 16 GB, macOS 15
 - Ollama 0.32.15 via Homebrew, `OLLAMA_CONTEXT_LENGTH=32768`
 - `qwen2.5-coder:7b` (Q4_K_M, 4.7 GB)
-- `ctb --base-url 127.0.0.1:11434 --model qwen2.5-coder:7b --context-window 32768`
+- `ctb-260821 --base-url 127.0.0.1:11434 --model qwen2.5-coder:7b --context-window 32768`
 
 It read a file, made a correct single-line edit, and the result was valid,
 behaviourally correct JavaScript — with the tool-call recovery described above
